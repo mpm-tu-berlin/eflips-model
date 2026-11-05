@@ -24,7 +24,6 @@ from sqlalchemy import (
     UniqueConstraint,
     Index,
     JSON,
-    PickleType,
     DDL,
 )
 from sqlalchemy.dialects import postgresql
@@ -35,7 +34,12 @@ from sqlalchemy.orm import (
     Session,
 )
 
-from eflips.model import Base, ConsistencyWarning, TimeStampWithTz
+from eflips.model import (
+    Base,
+    ConsistencyWarning,
+    TimeStampListWithTz,
+    TimeStampWithTz,
+)
 from eflips.model.depot import AssocAreaProcess
 
 if TYPE_CHECKING:
@@ -1521,6 +1525,12 @@ class Temperatures(Base):
     __tablename__ = "Temperatures"
     __table_args__ = (
         UniqueConstraint("scenario_id", "id"),  # This works in both databases
+        # SQLite cannot add a constraint to an existing table, so its length check is part of
+        # CREATE TABLE. PostgreSQL gets the equivalent check on its arrays from the DDL event below.
+        CheckConstraint(
+            "json_array_length(datetimes) = json_array_length(data)",
+            name="equal_array_lengths",
+        ).ddl_if(dialect="sqlite"),
     )
 
     id: Mapped[int] = mapped_column(
@@ -1543,11 +1553,15 @@ class Temperatures(Base):
     """
 
     datetimes: Mapped[List[datetime]] = mapped_column(
-        postgresql.ARRAY(DateTime(timezone=True)).with_variant(PickleType(), "sqlite")
+        postgresql.ARRAY(DateTime(timezone=True)).with_variant(
+            TimeStampListWithTz(), "sqlite"
+        )
     )
     """
     The datetimes of the temperature data. If is_one_repeating_day is True, this should be a single day.
     The length of this list should be the same as the length of the temperatures.
+    The datetimes must be timezone-aware. On SQLite they are stored as a JSON array of ISO 8601
+    strings in UTC (:class:`eflips.model.TimeStampListWithTz`).
     """
 
     data: Mapped[List[float]] = mapped_column(

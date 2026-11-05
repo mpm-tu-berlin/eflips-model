@@ -127,6 +127,87 @@ class TimeStampWithTz(sqlalchemy.types.TypeDecorator):  # type: ignore
         return utc_datetime.astimezone(local_tz)
 
 
+class TimeStampListWithTz(sqlalchemy.types.TypeDecorator):  # type: ignore
+    """
+    A SQLAlchemy TypeDecorator that stores a list of timezone-aware datetime objects as a JSON
+    array of ISO 8601 strings in UTC, e.g. ``["2023-01-01T00:00:00+00:00", ...]``.
+
+    It is the SQLite representation of :attr:`Temperatures.datetimes` (PostgreSQL uses a native
+    ``timestamptz[]`` column). Unlike the pickle that was used before, JSON text can be read and
+    written by tools that are not Python.
+
+    1. On save: every element must be a timezone-aware datetime; it is converted to UTC and
+       written with ``datetime.isoformat()``
+    2. On load: every element is parsed with ``datetime.fromisoformat()`` and returned as a
+       timezone-aware datetime in UTC
+    """
+
+    impl = sqlalchemy.types.JSON
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: list[datetime.datetime] | None, dialect: Any
+    ) -> list[str] | None:
+        """
+        Convert a list of timezone-aware datetimes to a list of ISO 8601 strings in UTC.
+
+        Raises:
+            ValueError: If value is not a list of timezone-aware datetime objects
+        """
+        if value is None:
+            return None
+
+        if not isinstance(value, (list, tuple)):
+            raise ValueError(
+                f"Expected a list of datetime objects, got {type(value).__name__} instead."
+            )
+
+        result = []
+        for item in value:
+            if not isinstance(item, datetime.datetime):
+                raise ValueError(
+                    f"Expected a datetime object, got {type(item).__name__} instead."
+                )
+            if item.tzinfo is None:
+                raise ValueError(
+                    "Datetime must be timezone-aware. "
+                    "Use datetime.now(timezone.utc) or datetime.fromisoformat() with timezone."
+                )
+            result.append(item.astimezone(datetime.timezone.utc).isoformat())
+        return result
+
+    def process_result_value(
+        self, value: list[str] | None, dialect: Any
+    ) -> list[datetime.datetime] | None:
+        """
+        Convert a list of ISO 8601 strings from storage to timezone-aware datetimes in UTC.
+
+        Raises:
+            ValueError: If the stored value is not a list of ISO 8601 strings with an offset
+        """
+        if value is None:
+            return None
+
+        if not isinstance(value, list):
+            raise ValueError(
+                f"Expected a list from database, got {type(value).__name__} instead."
+            )
+
+        result = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError(
+                    f"Expected an ISO 8601 string from database, got {type(item).__name__} instead."
+                )
+            parsed = datetime.datetime.fromisoformat(item)
+            if parsed.tzinfo is None:
+                raise ValueError(
+                    f"Database returned a datetime without timezone info: {item!r}."
+                )
+            result.append(parsed.astimezone(datetime.timezone.utc))
+        return result
+
+
 class ConsistencyWarning(UserWarning):
     """
     A warning that is raised when a consistency check fails.
@@ -154,13 +235,17 @@ def setup_database(engine: sqlalchemy.Engine) -> None:
     alembic_cfg = Config(
         str(importlib.resources.files("eflips.model").joinpath("alembic.ini"))
     )
-    alembic_cfg.set_main_option("sqlalchemy.url", str(engine.url))
     alembic_cfg.set_main_option(
         "script_location",
         str(importlib.resources.files("eflips.model").joinpath("migrations")),
     )
     alembic_cfg.attributes["configure_logger"] = False
-    command.stamp(alembic_cfg, "head")
+
+    # Stamp through a connection of *this* engine. Given only a URL, env.py builds its own engine
+    # and, when DATABASE_URL is set, stamps whatever that points at instead of `engine`.
+    with engine.begin() as connection:
+        alembic_cfg.attributes["connection"] = connection
+        command.stamp(alembic_cfg, "head")
 
 
 # Strict re-exports make MyPy happy

@@ -1786,6 +1786,84 @@ class TestConsumptionLut(TestGeneral):
 
 
 class TestTemperatures(TestGeneral):
+    def test_datetimes_round_trip_as_utc_instants(self, session, scenario):
+        # Datetimes with any offset come back as the same instants, timezone-aware, on both backends
+        berlin = timezone(timedelta(hours=1))
+        written = [
+            datetime(2023, 1, 1, 1, 0, 0, tzinfo=berlin),
+            datetime(2023, 1, 1, 13, 30, 15, 250000, tzinfo=berlin),
+        ]
+        temperatures = Temperatures(
+            scenario=scenario,
+            name="Round trip",
+            use_only_time=False,
+            datetimes=written,
+            data=[1.0, 2.0],
+        )
+        session.add(temperatures)
+        session.commit()
+        session.expire_all()
+
+        loaded = session.get(Temperatures, temperatures.id)
+        assert loaded.datetimes == written
+        assert all(dt.tzinfo is not None for dt in loaded.datetimes)
+        assert loaded.datetimes[1].microsecond == 250000
+
+    def test_datetimes_are_stored_as_json_on_sqlite(self, session, scenario):
+        if session.bind.engine.dialect.name != "sqlite":
+            pytest.skip("Only SQLite stores the datetimes as JSON text")
+        temperatures = Temperatures(
+            scenario=scenario,
+            name="Stored as JSON",
+            use_only_time=True,
+            datetimes=[
+                datetime(2023, 1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))
+            ],
+            data=[1.0],
+        )
+        session.add(temperatures)
+        session.commit()
+
+        stored = session.execute(
+            sqlalchemy.text("SELECT datetimes FROM Temperatures WHERE id = :id"),
+            {"id": temperatures.id},
+        ).scalar_one()
+        assert stored == '["2023-01-01T00:00:00+00:00"]'
+
+    def test_naive_datetimes_are_rejected_on_sqlite(self, session, scenario):
+        if session.bind.engine.dialect.name != "sqlite":
+            pytest.skip(
+                "PostgreSQL interprets naive datetimes in the session time zone"
+            )
+        temperatures = Temperatures(
+            scenario=scenario,
+            name="Naive",
+            use_only_time=True,
+            datetimes=[datetime(2023, 1, 1, 0, 0, 0)],
+            data=[1.0],
+        )
+        session.add(temperatures)
+        with pytest.raises(sqlalchemy.exc.StatementError, match="timezone-aware"):
+            session.commit()
+        session.rollback()
+
+    def test_mismatched_array_lengths_on_both_backends(self, session, scenario):
+        # Same as test_mismatched_array_lengths, but SQLite now has the check too
+        temperatures = Temperatures(
+            scenario=scenario,
+            name="Mismatched Arrays",
+            use_only_time=True,
+            datetimes=[
+                datetime(2023, 1, 1, 0, 0, 0, tzinfo=timezone.utc),
+                datetime(2023, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            ],
+            data=[5.0, 15.0, 10.0],
+        )
+        session.add(temperatures)
+        with pytest.raises(sqlalchemy.exc.IntegrityError):
+            session.commit()
+        session.rollback()
+
     def test_create_temperatures(self, session, scenario):
         # Create a Temperatures object
         temperatures = Temperatures(
