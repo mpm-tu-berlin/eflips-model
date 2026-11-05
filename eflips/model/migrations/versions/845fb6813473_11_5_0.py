@@ -12,6 +12,11 @@ check that PostgreSQL has. Pickled naive datetimes are taken as UTC.
 SQLite files created by ``setup_database()`` before 11.5.0 carry no ``alembic_version`` table
 (the stamp went to whatever DATABASE_URL pointed at). Stamp them at ``a1b2c3d4e5f6`` before
 upgrading: ``alembic stamp a1b2c3d4e5f6``.
+
+Unpickling needs the tzinfo classes of the stored datetimes to be importable (``datetime.timezone``
+and ``zoneinfo`` always are; ``pytz`` only if it is installed). Rows whose ``datetimes`` and ``data``
+differ in length cannot pass the new check; the upgrade names them and stops before changing anything.
+The downgrade restores pickles of the same instants, all with ``datetime.timezone.utc`` as tzinfo.
 """
 
 import datetime
@@ -45,14 +50,25 @@ def upgrade() -> None:
     if bind.dialect.name != "sqlite":
         return
 
-    rows = bind.execute(sa.text('SELECT id, datetimes FROM "Temperatures"')).all()
-    for row_id, stored in rows:
+    rows = bind.execute(sa.text('SELECT id, datetimes, data FROM "Temperatures"')).all()
+    converted = {}
+    mismatched = []
+    for row_id, stored, data in rows:
         if stored is None or isinstance(stored, str):
             continue  # NULL or already JSON
         values = pickle.loads(bytes(stored))
+        if data is not None and len(values) != len(json.loads(data)):
+            mismatched.append(row_id)
+        converted[row_id] = json.dumps([_to_utc_iso(v) for v in values])
+    if mismatched:
+        raise ValueError(
+            "Temperatures rows with different numbers of datetimes and data values cannot pass the "
+            f"equal_array_lengths check this migration adds; repair them first: ids {mismatched}"
+        )
+    for row_id, datetimes in converted.items():
         bind.execute(
             sa.text('UPDATE "Temperatures" SET datetimes = :datetimes WHERE id = :id'),
-            {"datetimes": json.dumps([_to_utc_iso(v) for v in values]), "id": row_id},
+            {"datetimes": datetimes, "id": row_id},
         )
 
     with op.batch_alter_table("Temperatures") as batch_op:

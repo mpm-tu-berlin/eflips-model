@@ -1847,23 +1847,6 @@ class TestTemperatures(TestGeneral):
             session.commit()
         session.rollback()
 
-    def test_mismatched_array_lengths_on_both_backends(self, session, scenario):
-        # Same as test_mismatched_array_lengths, but SQLite now has the check too
-        temperatures = Temperatures(
-            scenario=scenario,
-            name="Mismatched Arrays",
-            use_only_time=True,
-            datetimes=[
-                datetime(2023, 1, 1, 0, 0, 0, tzinfo=timezone.utc),
-                datetime(2023, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
-            ],
-            data=[5.0, 15.0, 10.0],
-        )
-        session.add(temperatures)
-        with pytest.raises(sqlalchemy.exc.IntegrityError):
-            session.commit()
-        session.rollback()
-
     def test_create_temperatures(self, session, scenario):
         # Create a Temperatures object
         temperatures = Temperatures(
@@ -1915,8 +1898,6 @@ class TestTemperatures(TestGeneral):
         assert temperatures.datetimes[0].date() != temperatures.datetimes[1].date()
 
     def test_mismatched_array_lengths(self, session, scenario):
-        if session.bind.engine.dialect.name == "sqlite":
-            pytest.skip("SQLite does not support this type of constraint")
         # Attempt to create a Temperatures object with mismatched array lengths
         # This should now raise an IntegrityError due to the CheckConstraint
         temperatures = Temperatures(
