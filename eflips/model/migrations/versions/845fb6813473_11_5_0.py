@@ -54,12 +54,16 @@ def upgrade() -> None:
     converted = {}
     mismatched = []
     for row_id, stored, data in rows:
-        if stored is None or isinstance(stored, str):
-            continue  # NULL or already JSON
-        values = pickle.loads(bytes(stored))
-        if data is not None and len(values) != len(json.loads(data)):
+        if stored is None:
+            continue
+        if isinstance(stored, str):
+            count = len(json.loads(stored))  # already JSON
+        else:
+            values = pickle.loads(bytes(stored))
+            converted[row_id] = json.dumps([_to_utc_iso(v) for v in values])
+            count = len(values)
+        if data is not None and count != len(json.loads(data)):
             mismatched.append(row_id)
-        converted[row_id] = json.dumps([_to_utc_iso(v) for v in values])
     if mismatched:
         raise ValueError(
             "Temperatures rows with different numbers of datetimes and data values cannot pass the "

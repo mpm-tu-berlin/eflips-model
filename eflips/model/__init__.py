@@ -27,6 +27,25 @@ class Base(DeclarativeBase):
     pass
 
 
+def _to_utc(value: Any) -> datetime.datetime:
+    """
+    Check that ``value`` is a timezone-aware datetime and return it converted to UTC.
+
+    Raises:
+        ValueError: If value is not a datetime object or lacks timezone info
+    """
+    if not isinstance(value, datetime.datetime):
+        raise ValueError(
+            f"Expected a datetime object, got {type(value).__name__} instead."
+        )
+    if value.tzinfo is None:
+        raise ValueError(
+            "Datetime must be timezone-aware. "
+            "Use datetime.now(timezone.utc) or datetime.fromisoformat() with timezone."
+        )
+    return value.astimezone(datetime.timezone.utc)
+
+
 class TimeStampWithTz(sqlalchemy.types.TypeDecorator):  # type: ignore
     """
     A SQLAlchemy TypeDecorator that handles timezone-aware datetime objects.
@@ -70,21 +89,8 @@ class TimeStampWithTz(sqlalchemy.types.TypeDecorator):  # type: ignore
         if value is None:
             return None
 
-        # Validate input type
-        if not isinstance(value, datetime.datetime):
-            raise ValueError(
-                f"Expected a datetime object, got {type(value).__name__} instead."
-            )
-
-        # Ensure timezone awareness
-        if value.tzinfo is None:
-            raise ValueError(
-                "Datetime must be timezone-aware. "
-                "Use datetime.now(timezone.utc) or datetime.fromisoformat() with timezone."
-            )
-
         # Convert to UTC and remove timezone info for storage
-        return value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return _to_utc(value).replace(tzinfo=None)
 
     def process_result_value(
         self, value: datetime.datetime | None, dialect: Any
@@ -162,19 +168,7 @@ class TimeStampListWithTz(sqlalchemy.types.TypeDecorator):  # type: ignore
                 f"Expected a list of datetime objects, got {type(value).__name__} instead."
             )
 
-        result = []
-        for item in value:
-            if not isinstance(item, datetime.datetime):
-                raise ValueError(
-                    f"Expected a datetime object, got {type(item).__name__} instead."
-                )
-            if item.tzinfo is None:
-                raise ValueError(
-                    "Datetime must be timezone-aware. "
-                    "Use datetime.now(timezone.utc) or datetime.fromisoformat() with timezone."
-                )
-            result.append(item.astimezone(datetime.timezone.utc).isoformat())
-        return result
+        return [_to_utc(item).isoformat() for item in value]
 
     def process_result_value(
         self, value: list[str] | None, dialect: Any

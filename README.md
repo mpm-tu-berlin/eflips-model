@@ -137,6 +137,13 @@ export DATABASE_URL=postgresql://user:pass@hostname:port/dbname
 alembic upgrade head
 ```
 
+SQLite files created with `setup_database()` by eflips-model < 11.5.0 carry no `alembic_version` table. Stamp them at the last pre-11.5.0 revision before upgrading, otherwise Alembic tries to run the whole (PostgreSQL-only) history on them:
+
+```bash
+alembic stamp a1b2c3d4e5f6
+alembic upgrade head
+```
+
 ### Testing
 
 We use [pytest](https://docs.pytest.org/en/stable/) for testing. The tests are located in the `tests` directory. To run the tests, execute the following command in the root directory of the repository (after installing the `dev` dependencies):
