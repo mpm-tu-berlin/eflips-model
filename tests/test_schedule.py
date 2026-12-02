@@ -7,7 +7,9 @@ from shapely import Point
 
 from eflips.model import (
     AssocRouteStation,
+    Depot,
     Line,
+    Plan,
     Rotation,
     Route,
     Station,
@@ -594,3 +596,81 @@ class TestRotation(TestGeneral):
             session.add(rotation)
             session.commit()
         session.rollback()
+
+    @staticmethod
+    def _rotation(session, scenario, trips):
+        vehicle_type = VehicleType(
+            name="Bus",
+            scenario=scenario,
+            battery_capacity=100,
+            charging_curve=[[0, 150], [1, 150]],
+            opportunity_charging_capable=False,
+            consumption=1,
+        )
+        session.add(vehicle_type)
+        rotation = Rotation(
+            scenario=scenario,
+            trips=trips,
+            vehicle_type=vehicle_type,
+            allow_opportunity_charging=False,
+        )
+        session.add(rotation)
+        return rotation
+
+    @staticmethod
+    def _depot(session, scenario, station, name):
+        plan = Plan(scenario=scenario, name=f"Plan {name}")
+        depot = Depot(
+            scenario=scenario,
+            name=name,
+            name_short=name,
+            station=station,
+            default_plan=plan,
+        )
+        session.add_all([plan, depot])
+        return depot
+
+    def test_rotation_depots_same(self, session, scenario, trips):
+        # The trips go back and forth, so the rotation starts and ends at the first station
+        depot = self._depot(
+            session, scenario, trips[0].route.departure_station, "Depot 1"
+        )
+        rotation = self._rotation(session, scenario, trips)
+        session.commit()
+
+        assert rotation.start_depot == depot
+        assert rotation.end_depot == depot
+
+    def test_rotation_depots_different(self, session, scenario, trips):
+        # Without the last trip, the rotation ends at the second station
+        depot_1 = self._depot(
+            session, scenario, trips[0].route.departure_station, "Depot 1"
+        )
+        depot_2 = self._depot(
+            session, scenario, trips[0].route.arrival_station, "Depot 2"
+        )
+        session.expunge(trips.pop())
+        rotation = self._rotation(session, scenario, trips)
+        session.commit()
+
+        assert rotation.start_depot == depot_1
+        assert rotation.end_depot == depot_2
+
+    def test_rotation_depots_station_without_depot(self, session, scenario, trips):
+        # Only the second station has a depot, and the rotation ends there
+        depot_2 = self._depot(
+            session, scenario, trips[0].route.arrival_station, "Depot 2"
+        )
+        session.expunge(trips.pop())
+        rotation = self._rotation(session, scenario, trips)
+        session.commit()
+
+        assert rotation.start_depot is None
+        assert rotation.end_depot == depot_2
+
+    def test_rotation_depots_no_trips(self, session, scenario):
+        rotation = self._rotation(session, scenario, [])
+        session.commit()
+
+        assert rotation.start_depot is None
+        assert rotation.end_depot is None

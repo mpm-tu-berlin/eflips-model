@@ -1,7 +1,7 @@
 import warnings
 from datetime import datetime, timedelta
 from enum import auto, Enum as PyEnum
-from typing import Any, List, TYPE_CHECKING
+from typing import Any, List, Optional, TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
@@ -22,7 +22,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from eflips.model import Base, ConsistencyWarning, TimeStampWithTz
 
 if TYPE_CHECKING:
-    from eflips.model import Event, Vehicle, VehicleType, Scenario, Station, Route
+    from eflips.model import (
+        Depot,
+        Event,
+        Vehicle,
+        VehicleType,
+        Scenario,
+        Station,
+        Route,
+    )
 
 
 class StopTime(Base):
@@ -345,6 +353,36 @@ class Rotation(Base):
         "Trip", back_populates="rotation", order_by="Trip.departure_time"
     )
     """A list of trips."""
+
+    @property
+    def start_depot(self) -> Optional["Depot"]:
+        """
+        The depot this rotation starts at: the one that supplies (and has charged) its vehicle.
+
+        This is the depot at the departure station of the first trip. It is `None` if the rotation has no trips or if
+        there is no depot at that station. It may differ from :attr:`end_depot`.
+
+        This is a plain Python property: it loads the trips, the route, the station and the depot, and it cannot be
+        used in a query. Eager-load these relationships when reading it for many rotations.
+        """
+        if len(self.trips) == 0:
+            return None
+        return self.trips[0].route.departure_station.depot
+
+    @property
+    def end_depot(self) -> Optional["Depot"]:
+        """
+        The depot this rotation ends at: the one where its vehicle is serviced and charged afterwards.
+
+        This is the depot at the arrival station of the last trip. It is `None` if the rotation has no trips or if
+        there is no depot at that station. It may differ from :attr:`start_depot`.
+
+        This is a plain Python property: it loads the trips, the route, the station and the depot, and it cannot be
+        used in a query. Eager-load these relationships when reading it for many rotations.
+        """
+        if len(self.trips) == 0:
+            return None
+        return self.trips[-1].route.arrival_station.depot
 
     def __repr__(self) -> str:
         return f"<Rotation(id={self.id}, name={self.name})>"
